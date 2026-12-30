@@ -1,0 +1,23 @@
+modLoader="javafml"
+loaderVersion="[4,)"
+license="MIT"
+
+[[mods]]
+modId="meatparasite"
+version="1.0.0"
+displayName="Meat Parasite"
+description="Паразит-симбионт: мясной костюм, когти и щупальца."
+
+[[dependencies.meatparasite]]
+modId="neoforge"
+type="required"
+versionRange="[21.1,)"
+ordering="NONE"
+side="BOTH"
+
+[[dependencies.meatparasite]]
+modId="minecraft"
+type="required"
+versionRange="[1.21.1]"
+ordering="NONE"
+side="BOTH"
