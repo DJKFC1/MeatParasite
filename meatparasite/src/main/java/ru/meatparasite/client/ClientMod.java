@@ -171,14 +171,23 @@ public class ClientMod {
         RenderSystem.disableBlend();
     }
 
+    /** renderRightHand/renderLeftHand внутри снова вызывают RenderArmEvent. */
+    private static boolean renderingArm;
+
     private static void renderArm(RenderArmEvent event) {
+        if (renderingArm) return;
         var player = event.getPlayer();
         Anim a = ANIMS.get(player.getId());
         if (a == null || a.suit <= 0.0F) return;
         if (!(Minecraft.getInstance().getEntityRenderDispatcher().getRenderer(player)
                 instanceof PlayerRenderer renderer)) return;
         event.setCanceled(true);
-        SuitModels.renderFirstPersonArm(renderer, event.getPoseStack(), event.getMultiBufferSource(),
-                event.getPackedLight(), player, event.getArm(), a);
+        renderingArm = true;
+        try {
+            SuitModels.renderFirstPersonArm(renderer, event.getPoseStack(), event.getMultiBufferSource(),
+                    event.getPackedLight(), player, event.getArm(), a);
+        } finally {
+            renderingArm = false;
+        }
     }
 }
