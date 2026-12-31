@@ -137,7 +137,7 @@ public final class Abilities {
     }
 
     private static boolean valid(ServerPlayer player, Entity entity) {
-        return entity instanceof Mob mob && mob.isAlive() && mob != player
+        return entity instanceof Mob mob && mob.isAlive()
                 && !(mob instanceof EnderDragon) && !(mob instanceof WitherBoss);
     }
 
