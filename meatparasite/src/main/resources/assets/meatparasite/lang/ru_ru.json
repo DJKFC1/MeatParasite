@@ -9,8 +9,9 @@
   "ability.meatparasite.grab": "Захват",
   "ability.meatparasite.harvest": "Жатва",
   "ability.meatparasite.possess.hint": "Щупальце ползёт по земле; повторно — покинуть тело",
-  "ability.meatparasite.grab.hint": "Схватить моба; повторно — бросить, Shift — отпустить",
+  "ability.meatparasite.grab.hint": "Схватить; ЛКМ — ударить о поверхность; R — бросить; Shift — отпустить",
   "ability.meatparasite.harvest.hint": "Шипы вокруг: урон и лечение, перезарядка 15 с",
   "message.meatparasite.cooldown": "Жатва перезаряжается: %s с",
-  "message.meatparasite.too_big": "Это тело слишком большое"
+  "message.meatparasite.too_big": "Это тело слишком большое",
+  "message.meatparasite.hungry": "Паразит голоден: съешьте сырое мясо"
 }

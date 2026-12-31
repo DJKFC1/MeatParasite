@@ -43,6 +43,11 @@ final class Effects {
         SPIKES.clear();
     }
 
+    static boolean isGrabbing(int playerId) {
+        Line line = LINES.get(playerId);
+        return line != null && line.kind == Net.Fx.GRAB;
+    }
+
     static void receive(Net.Fx fx) {
         if (fx.kind() == Net.Fx.HARVEST) {
             harvest(new Vec3(fx.x(), fx.y(), fx.z()));

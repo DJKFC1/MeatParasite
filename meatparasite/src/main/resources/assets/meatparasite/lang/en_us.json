@@ -9,8 +9,9 @@
   "ability.meatparasite.grab": "Grab",
   "ability.meatparasite.harvest": "Harvest",
   "ability.meatparasite.possess.hint": "Crawling tentacle; use again to leave the body",
-  "ability.meatparasite.grab.hint": "Grab a mob; again to throw, Shift to drop",
+  "ability.meatparasite.grab.hint": "Grab; left click to slam; R to throw; Shift to drop",
   "ability.meatparasite.harvest.hint": "Spikes around you: damage and heal, 15 s cooldown",
   "message.meatparasite.cooldown": "Harvest recharging: %s s",
-  "message.meatparasite.too_big": "That body is too big"
+  "message.meatparasite.too_big": "That body is too big",
+  "message.meatparasite.hungry": "The parasite is starving: eat raw meat"
 }

@@ -7,6 +7,11 @@ import net.minecraft.core.Holder;
 import net.minecraft.core.particles.BlockParticleOption;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.network.chat.Component;
+import net.minecraft.world.InteractionResult;
+import net.minecraft.world.item.ItemStack;
+import net.neoforged.neoforge.event.entity.living.LivingEntityUseItemEvent;
+import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
@@ -43,6 +48,8 @@ public class MeatParasite {
     public static final String ID = "meatparasite";
     public static final int SUIT = 1, CLAWS = 2, TENTACLES = 4;
     private static final String TAG = "meatparasite_flags";
+    private static final String MASS = "meatparasite_mass";
+    public static final float MAX_MASS = 100;
 
     private static final DeferredRegister<ArmorMaterial> MATERIALS = DeferredRegister.create(Registries.ARMOR_MATERIAL, ID);
     private static final DeferredRegister.Items ITEMS = DeferredRegister.createItems(ID);
@@ -66,6 +73,8 @@ public class MeatParasite {
         Abilities.register();
         NeoForge.EVENT_BUS.addListener(this::playerTick);
         NeoForge.EVENT_BUS.addListener(this::fall);
+        NeoForge.EVENT_BUS.addListener(this::eat);
+        NeoForge.EVENT_BUS.addListener(this::eatWhenFull);
         NeoForge.EVENT_BUS.addListener((PlayerEvent.PlayerLoggedInEvent e) -> sync(e.getEntity()));
         NeoForge.EVENT_BUS.addListener((PlayerEvent.PlayerRespawnEvent e) -> sync(e.getEntity()));
         NeoForge.EVENT_BUS.addListener((PlayerEvent.PlayerChangedDimensionEvent e) -> sync(e.getEntity()));
@@ -77,13 +86,15 @@ public class MeatParasite {
     }
 
     private void registerPayloads(RegisterPayloadHandlersEvent event) {
-        PayloadRegistrar registrar = event.registrar("2");
+        PayloadRegistrar registrar = event.registrar("3");
         registrar.playToClient(Net.Morph.TYPE, Net.Morph.CODEC, (msg, ctx) -> ctx.enqueueWork(() -> {
             if (msg.data().isEmpty()) Net.CLIENT_MORPHS.remove(msg.entityId());
             else Net.CLIENT_MORPHS.put(msg.entityId(), msg.data());
             var entity = ctx.player().level().getEntity(msg.entityId());
             if (entity != null) entity.refreshDimensions();
         }));
+        registrar.playToClient(Net.Mass.TYPE, Net.Mass.CODEC,
+                (msg, ctx) -> ctx.enqueueWork(() -> Net.clientMass = msg.value()));
         registrar.playToClient(Net.Fx.TYPE, Net.Fx.CODEC,
                 (msg, ctx) -> ctx.enqueueWork(() -> Net.FX_HANDLER.accept(msg)));
         registrar.playToServer(Net.Action.TYPE, Net.Action.CODEC, (msg, ctx) -> ctx.enqueueWork(() -> {
@@ -106,6 +117,44 @@ public class MeatParasite {
         sync(player);
     }
 
+    public static float mass(Player player) {
+        var data = player.getPersistentData();
+        return data.contains(MASS) ? data.getFloat(MASS) : MAX_MASS;
+    }
+
+    private static void setMass(ServerPlayer player, float value) {
+        float old = mass(player);
+        float now = Math.max(0, Math.min(MAX_MASS, value));
+        player.getPersistentData().putFloat(MASS, now);
+        if ((int) Math.ceil(old) != (int) Math.ceil(now)) sendMass(player);
+    }
+
+    private static void sendMass(ServerPlayer player) {
+        PacketDistributor.sendToPlayer(player, new Net.Mass(mass(player)));
+    }
+
+    private static boolean rawMeat(ItemStack stack) {
+        return stack.is(Items.BEEF) || stack.is(Items.PORKCHOP) || stack.is(Items.CHICKEN)
+                || stack.is(Items.MUTTON) || stack.is(Items.RABBIT);
+    }
+
+    private void eat(LivingEntityUseItemEvent.Finish event) {
+        if (event.getEntity() instanceof ServerPlayer player && wears(player) && rawMeat(event.getItem())) {
+            setMass(player, mass(player) + 25);
+        }
+    }
+
+    /** Сырое мясо можно есть и при полном голоде, пока паразит не сыт. */
+    private void eatWhenFull(PlayerInteractEvent.RightClickItem event) {
+        Player player = event.getEntity();
+        float mass = player.level().isClientSide ? Net.clientMass : mass(player);
+        if (wears(player) && rawMeat(event.getItemStack()) && !player.canEat(false) && mass < MAX_MASS) {
+            player.startUsingItem(event.getHand());
+            event.setCancellationResult(InteractionResult.CONSUME);
+            event.setCanceled(true);
+        }
+    }
+
     static void keepOnlySuit(ServerPlayer player) {
         setFlags(player, flags(player) & SUIT);
     }
@@ -113,6 +162,7 @@ public class MeatParasite {
     private static void sync(Player player) {
         if (player instanceof ServerPlayer sp) {
             PacketDistributor.sendToPlayersTrackingEntityAndSelf(sp, new Net.Sync(sp.getId(), flags(sp)));
+            sendMass(sp);
             Abilities.applyStats(sp);
             sp.refreshDimensions();
             Abilities.syncMorph(sp);
@@ -139,6 +189,10 @@ public class MeatParasite {
                 Abilities.cancel(player);
                 Abilities.release(player);
             }
+            if ((flags & SUIT) == 0 && !player.isCreative() && mass(player) < 5) {
+                player.displayClientMessage(Component.translatable("message.meatparasite.hungry"), true);
+                return;
+            }
             flags = (flags & SUIT) != 0 ? 0 : SUIT;
             squelch(player, 40);
         } else if ((ability == CLAWS || ability == TENTACLES) && (flags & SUIT) != 0) {
@@ -164,6 +218,18 @@ public class MeatParasite {
             Abilities.cancel(player);
             Abilities.release(player);
             setFlags(player, 0);
+        }
+        if ((flags(player) & SUIT) != 0 && !player.isCreative() && !player.isSpectator()) {
+            // Полной шкалы хватает на 5 минут, со щупальцами или в чужом теле — вдвое меньше.
+            boolean heavy = (flags(player) & TENTACLES) != 0 || Abilities.isMorphed(player);
+            setMass(player, mass(player) - (heavy ? 2 : 1) * MAX_MASS / 6000);
+            if (mass(player) <= 0) {
+                Abilities.cancel(player);
+                Abilities.release(player);
+                setFlags(player, 0);
+                squelch(player, 40);
+                player.displayClientMessage(Component.translatable("message.meatparasite.hungry"), true);
+            }
         }
         int flags = flags(player);
         boolean suit = (flags & SUIT) != 0;

@@ -19,6 +19,21 @@ public final class Net {
     /** Задаётся на клиенте. */
     public static Consumer<Fx> FX_HANDLER = fx -> { };
 
+    /** Клиент: запас паразита 0..100. */
+    public static float clientMass = 100;
+
+    public record Mass(float value) implements CustomPacketPayload {
+        public static final Type<Mass> TYPE =
+                new Type<>(ResourceLocation.fromNamespaceAndPath(MeatParasite.ID, "mass"));
+        public static final StreamCodec<ByteBuf, Mass> CODEC =
+                StreamCodec.composite(ByteBufCodecs.FLOAT, Mass::value, Mass::new);
+
+        @Override
+        public Type<Mass> type() {
+            return TYPE;
+        }
+    }
+
     public record Morph(int entityId, CompoundTag data) implements CustomPacketPayload {
         public static final Type<Morph> TYPE =
                 new Type<>(ResourceLocation.fromNamespaceAndPath(MeatParasite.ID, "morph"));

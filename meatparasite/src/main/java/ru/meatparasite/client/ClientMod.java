@@ -26,6 +26,8 @@ import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
 import net.neoforged.neoforge.client.event.RenderArmEvent;
 import net.neoforged.neoforge.client.event.RenderHandEvent;
 import net.neoforged.neoforge.client.event.RenderPlayerEvent;
+import net.neoforged.neoforge.client.gui.VanillaGuiLayers;
+import net.minecraft.world.entity.EquipmentSlot;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import net.neoforged.neoforge.client.settings.KeyConflictContext;
 import net.neoforged.neoforge.common.NeoForge;
@@ -48,6 +50,8 @@ public class ClientMod {
     /** Выбранный сектор колеса. */
     static int selected;
     private static int held = -1;
+    private static final ResourceLocation MASS_FULL = id("textures/gui/mass_full.png");
+    private static final ResourceLocation MASS_EMPTY = id("textures/gui/mass_empty.png");
     private static final ResourceLocation OVERLAY = id("textures/gui/flesh_overlay.png");
 
     /** Плавные анимации: {костюм, когти}, текущие и прошлого тика. */
@@ -80,6 +84,17 @@ public class ClientMod {
         modBus.addListener((RegisterGuiLayersEvent e) -> e.registerBelowAll(id("flesh"), ClientMod::overlay));
 
         NeoForge.EVENT_BUS.addListener(ClientMod::onKey);
+        modBus.addListener((RegisterGuiLayersEvent e) ->
+                e.registerAbove(VanillaGuiLayers.FOOD_LEVEL, id("mass"), ClientMod::massBar));
+        // ЛКМ при захвате — удар схваченным.
+        NeoForge.EVENT_BUS.addListener((InputEvent.InteractionKeyMappingTriggered e) -> {
+            var player = Minecraft.getInstance().player;
+            if (e.isAttack() && player != null && Effects.isGrabbing(player.getId())) {
+                send(Abilities.SLAM);
+                e.setSwingHand(true);
+                e.setCanceled(true);
+            }
+        });
         Net.FX_HANDLER = Effects::receive;
         NeoForge.EVENT_BUS.addListener((RenderPlayerEvent.Pre e) -> Morphs.render(e));
         NeoForge.EVENT_BUS.addListener((RenderHandEvent e) -> {
@@ -106,6 +121,7 @@ public class ClientMod {
             Effects.clear();
             Morphs.clear();
             Net.CLIENT_MORPHS.clear();
+            Net.clientMass = MeatParasite.MAX_MASS;
             held = -1;
         });
     }
@@ -209,6 +225,25 @@ public class ClientMod {
 
     /** renderRightHand/renderLeftHand внутри снова вызывают RenderArmEvent. */
     private static boolean renderingArm;
+
+    /** Мясная обводка вокруг шкалы голода; убывает вместе с запасом паразита. */
+    private static void massBar(GuiGraphics graphics, DeltaTracker delta) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.player == null || mc.options.hideGui || mc.gameMode == null || !mc.gameMode.canHurtPlayer()
+                || mc.player.jumpableVehicle() != null
+                || !mc.player.getItemBySlot(EquipmentSlot.CHEST).is(MeatParasite.PARASITE.get())) return;
+        int x = graphics.guiWidth() / 2 + 91 - 82;
+        int y = graphics.guiHeight() - 40;
+        float part = Math.max(0.0F, Math.min(1.0F, Net.clientMass / MeatParasite.MAX_MASS));
+        int filled = Math.round(83 * part);
+        RenderSystem.enableBlend();
+        graphics.blit(MASS_EMPTY, x, y, 0.0F, 0.0F, 83, 11, 83, 11);
+        // Убывает слева направо, как голод. Почти пустая шкала мигает.
+        if (part > 0.2F || mc.player.tickCount % 10 < 5) {
+            graphics.blit(MASS_FULL, x + 83 - filled, y, 83 - filled, 0.0F, filled, 11, 83, 11);
+        }
+        RenderSystem.disableBlend();
+    }
 
     private static void renderArm(RenderArmEvent event) {
         if (renderingArm) return;

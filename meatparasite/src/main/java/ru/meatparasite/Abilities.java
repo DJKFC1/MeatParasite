@@ -3,6 +3,7 @@ package ru.meatparasite;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.particles.BlockParticleOption;
 import net.minecraft.core.particles.ItemParticleOption;
 import net.minecraft.core.particles.ParticleOptions;
@@ -32,6 +33,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.EntityHitResult;
@@ -48,7 +50,7 @@ import net.neoforged.neoforge.network.PacketDistributor;
 
 /** Способности колеса (клавиша R). Всё считается на сервере. */
 public final class Abilities {
-    public static final int POSSESS = 10, GRAB = 11, HARVEST = 12;
+    public static final int POSSESS = 10, GRAB = 11, HARVEST = 12, SLAM = 13;
     private static final String MORPH = "meatparasite_morph";
     private static final int TEAR_TICKS = 36;
 
@@ -61,6 +63,8 @@ public final class Abilities {
         int age;
         int harvestAge = -1;
         long harvestReady;
+        Vec3 slam, lastPull = Vec3.ZERO;
+        int slamAge, impactCooldown;
         boolean wasNoAi, wasInvulnerable;
     }
 
@@ -110,6 +114,8 @@ public final class Abilities {
             } else if (state.phase == Phase.IDLE) {
                 grab(player, state);
             }
+        } else if (ability == SLAM) {
+            if (state.phase == Phase.GRAB && state.slam == null && state.impactCooldown == 0) aimSlam(player, state);
         } else if (ability == HARVEST) {
             long now = player.serverLevel().getGameTime();
             if (now < state.harvestReady) {
@@ -347,6 +353,9 @@ public final class Abilities {
         state.phase = Phase.GRAB;
         state.target = target;
         state.age = 0;
+        state.slam = null;
+        state.lastPull = Vec3.ZERO;
+        state.impactCooldown = 0;
         target.stopRiding();
         sound(player, target.position(), SoundEvents.SLIME_ATTACK, 0.6F);
     }
@@ -362,15 +371,79 @@ public final class Abilities {
             cancel(player);
             return;
         }
-        Vec3 want = player.getEyePosition().add(player.getLookAngle().scale(4.5))
-                .subtract(0, target.getBbHeight() / 2, 0);
-        Vec3 pull = want.subtract(target.position()).scale(0.35);
-        if (pull.length() > 1.2) pull = pull.normalize().scale(1.2);
+        if (state.impactCooldown > 0) state.impactCooldown--;
+        Vec3 last = state.lastPull;
+        // Удар о поверхность: на прошлом тике летел быстро и во что-то врезался.
+        double speed = Math.max(target.horizontalCollision ? last.horizontalDistance() : 0,
+                target.verticalCollision ? Math.abs(last.y) : 0);
+        boolean arrived = state.slam != null
+                && target.getBoundingBox().inflate(0.3).contains(state.slam);
+        if (arrived) speed = Math.max(speed, last.length());
+        if (speed > 0.45 && state.impactCooldown == 0) {
+            impact(player, target, (float) Math.min(16, speed * 7));
+            state.impactCooldown = 10;
+            state.slam = null;
+            if (!target.isAlive()) return;
+        }
+
+        Vec3 pull;
+        if (state.slam != null && ++state.slamAge <= 14) {
+            Vec3 center = target.position().add(0, target.getBbHeight() / 2, 0);
+            pull = state.slam.subtract(center).normalize().scale(2.0);
+        } else {
+            state.slam = null;
+            Vec3 want = player.getEyePosition().add(player.getLookAngle().scale(4.5))
+                    .subtract(0, target.getBbHeight() / 2, 0);
+            pull = want.subtract(target.position()).scale(0.35);
+            if (pull.length() > 1.2) pull = pull.normalize().scale(1.2);
+        }
+        state.lastPull = pull;
         target.setDeltaMovement(pull);
         target.hurtMarked = true;
         target.resetFallDistance();
         if (target instanceof Mob mob) mob.getNavigation().stop();
         fx(player, Net.Fx.GRAB, target.getId(), target.position(), 0);
+    }
+
+    /** Впечатать туда, куда смотрит носитель; если там пусто — в землю. */
+    private static void aimSlam(ServerPlayer player, State state) {
+        Vec3 eye = player.getEyePosition();
+        BlockHitResult hit = player.level().clip(new ClipContext(eye, eye.add(player.getLookAngle().scale(16)),
+                ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player));
+        if (hit.getType() == HitResult.Type.MISS) {
+            Vec3 from = state.target.position().add(0, 0.5, 0);
+            hit = player.level().clip(new ClipContext(from, from.add(0, -16, 0),
+                    ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player));
+        }
+        if (hit.getType() == HitResult.Type.MISS) return;
+        state.slam = hit.getLocation();
+        state.slamAge = 0;
+        sound(player, state.target.position(), SoundEvents.TRIDENT_THROW.value(), 0.5F);
+    }
+
+    private static Vec3 surface(LivingEntity target) {
+        Vec3 center = target.position().add(0, target.getBbHeight() / 2, 0);
+        double side = target.getBbWidth() / 2 + 0.2;
+        for (Vec3 p : new Vec3[] {target.position().add(0, -0.2, 0), center.add(side, 0, 0),
+                center.add(-side, 0, 0), center.add(0, 0, side), center.add(0, 0, -side),
+                target.position().add(0, target.getBbHeight() + 0.2, 0)}) {
+            if (!target.level().getBlockState(BlockPos.containing(p)).isAir()) return p;
+        }
+        return center;
+    }
+
+    private static void impact(ServerPlayer player, LivingEntity target, float damage) {
+        target.invulnerableTime = 0;
+        target.hurt(player.damageSources().playerAttack(player), damage);
+        burst(player.serverLevel(), target, true);
+        // Осколки блока, о который ударили.
+        BlockState block = player.level().getBlockState(BlockPos.containing(surface(target)));
+        if (!block.isAir()) {
+            Vec3 p = target.position();
+            player.serverLevel().sendParticles(new BlockParticleOption(ParticleTypes.BLOCK, block),
+                    p.x, p.y + 0.3, p.z, 40, 0.5, 0.3, 0.5, 0.15);
+        }
+        sound(player, target.position(), SoundEvents.GENERIC_BIG_FALL, 0.7F);
     }
 
     private static void throwTarget(ServerPlayer player, State state) {
