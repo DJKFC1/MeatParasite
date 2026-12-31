@@ -24,12 +24,15 @@ import net.neoforged.neoforge.client.event.InputEvent;
 import net.neoforged.neoforge.client.event.RegisterGuiLayersEvent;
 import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
 import net.neoforged.neoforge.client.event.RenderArmEvent;
+import net.neoforged.neoforge.client.event.RenderHandEvent;
+import net.neoforged.neoforge.client.event.RenderPlayerEvent;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import net.neoforged.neoforge.client.settings.KeyConflictContext;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.tick.PlayerTickEvent;
 import net.neoforged.neoforge.network.PacketDistributor;
 import org.lwjgl.glfw.GLFW;
+import ru.meatparasite.Abilities;
 import ru.meatparasite.MeatParasite;
 import ru.meatparasite.Net;
 
@@ -39,6 +42,12 @@ public class ClientMod {
     private static final KeyMapping SUIT_KEY = key("suit", GLFW.GLFW_KEY_N);
     private static final KeyMapping CLAWS_KEY = key("claws", GLFW.GLFW_KEY_Q);
     private static final KeyMapping TENTACLE_KEY = key("tentacles", GLFW.GLFW_KEY_E);
+    private static final KeyMapping ABILITY_KEY = key("ability", GLFW.GLFW_KEY_R);
+    private static final int HOLD_TICKS = 5;
+    private static final int[] ABILITIES = {Abilities.POSSESS, Abilities.GRAB, Abilities.HARVEST};
+    /** Выбранный сектор колеса. */
+    static int selected;
+    private static int held = -1;
     private static final ResourceLocation OVERLAY = id("textures/gui/flesh_overlay.png");
 
     /** Плавные анимации: {костюм, когти}, текущие и прошлого тика. */
@@ -53,6 +62,7 @@ public class ClientMod {
             e.register(SUIT_KEY);
             e.register(CLAWS_KEY);
             e.register(TENTACLE_KEY);
+            e.register(ABILITY_KEY);
         });
         modBus.addListener((EntityRenderersEvent.RegisterLayerDefinitions e) -> {
             e.registerLayerDefinition(SuitModels.SUIT, SuitModels::suitLayer);
@@ -70,6 +80,12 @@ public class ClientMod {
         modBus.addListener((RegisterGuiLayersEvent e) -> e.registerBelowAll(id("flesh"), ClientMod::overlay));
 
         NeoForge.EVENT_BUS.addListener(ClientMod::onKey);
+        Net.FX_HANDLER = Effects::receive;
+        NeoForge.EVENT_BUS.addListener((RenderPlayerEvent.Pre e) -> Morphs.render(e));
+        NeoForge.EVENT_BUS.addListener((RenderHandEvent e) -> {
+            var player = Minecraft.getInstance().player;
+            if (player != null && Net.CLIENT_MORPHS.containsKey(player.getId())) e.setCanceled(true);
+        });
         NeoForge.EVENT_BUS.addListener(ClientMod::clientTick);
         NeoForge.EVENT_BUS.addListener((PlayerTickEvent.Pre e) -> {
             if (e.getEntity() instanceof LocalPlayer player && (flags(player) & MeatParasite.TENTACLES) != 0) {
@@ -78,12 +94,19 @@ public class ClientMod {
         });
         NeoForge.EVENT_BUS.addListener(ClientMod::renderArm);
         NeoForge.EVENT_BUS.addListener((RenderLevelStageEvent e) -> {
-            if (e.getStage() == RenderLevelStageEvent.Stage.AFTER_ENTITIES) Tentacles.render(e);
+            if (e.getStage() == RenderLevelStageEvent.Stage.AFTER_ENTITIES) {
+                Tentacles.render(e);
+                Effects.render(e);
+            }
         });
         NeoForge.EVENT_BUS.addListener((ClientPlayerNetworkEvent.LoggingOut e) -> {
             Net.CLIENT_FLAGS.clear();
             ANIMS.clear();
             Tentacles.clear();
+            Effects.clear();
+            Morphs.clear();
+            Net.CLIENT_MORPHS.clear();
+            held = -1;
         });
     }
 
@@ -102,14 +125,21 @@ public class ClientMod {
 
     private static void onKey(InputEvent.Key event) {
         Minecraft mc = Minecraft.getInstance();
-        if (event.getAction() != GLFW.GLFW_PRESS || mc.player == null || mc.screen != null) return;
         int key = event.getKey();
         int scan = event.getScanCode();
+        // Короткое нажатие R — применить, удержание — колесо (см. clientTick).
+        if (event.getAction() == GLFW.GLFW_RELEASE && held >= 0 && ABILITY_KEY.matches(key, scan)) {
+            held = -1;
+            if (mc.player != null && mc.screen == null) send(ABILITIES[selected]);
+            return;
+        }
+        if (event.getAction() != GLFW.GLFW_PRESS || mc.player == null || mc.screen != null) return;
 
         if (SUIT_KEY.matches(key, scan)) send(MeatParasite.SUIT);
 
         // Без костюма Q и E работают как обычно. Shift+Q / Shift+E — ванильные действия и в костюме.
         if ((flags(mc.player) & MeatParasite.SUIT) == 0 || mc.options.keyShift.isDown()) return;
+        if (ABILITY_KEY.matches(key, scan)) held = 0;
         if (CLAWS_KEY.matches(key, scan)) {
             while (mc.options.keyDrop.consumeClick()) { }
             send(MeatParasite.CLAWS);
@@ -127,6 +157,12 @@ public class ClientMod {
     private static void clientTick(ClientTickEvent.Post event) {
         Minecraft mc = Minecraft.getInstance();
         if (mc.level == null || mc.player == null || mc.isPaused()) return;
+        if (held >= 0 && ++held >= HOLD_TICKS) {
+            held = -1;
+            if (mc.screen == null) mc.setScreen(new AbilityWheel(ABILITY_KEY));
+        }
+        Effects.tick();
+        Morphs.tick();
         for (Player player : mc.level.players()) {
             int flags = flags(player);
             Anim a = ANIMS.computeIfAbsent(player.getId(), k -> new Anim());

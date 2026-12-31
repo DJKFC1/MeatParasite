@@ -94,7 +94,7 @@ final class Tentacles {
         player.resetFallDistance();
     }
 
-    private static Vec3 origin(Player player, float partial) {
+    static Vec3 origin(Player player, float partial) {
         Vec3 pos = player.getPosition(partial);
         float yaw = Mth.rotLerp(partial, player.yBodyRotO, player.yBodyRot) * Mth.DEG_TO_RAD;
         double height = player.isCrouching() ? 0.95 : 1.15;
@@ -252,7 +252,7 @@ final class Tentacles {
         }
     }
 
-    private static void vertex(VertexConsumer consumer, PoseStack.Pose pose, Vec3 p, Vec3 n,
+    static void vertex(VertexConsumer consumer, PoseStack.Pose pose, Vec3 p, Vec3 n,
                                float u, float v, int light) {
         consumer.addVertex(pose, (float) p.x, (float) p.y, (float) p.z)
                 .setColor(255, 255, 255, 255)

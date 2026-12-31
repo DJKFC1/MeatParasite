@@ -63,6 +63,7 @@ public class MeatParasite {
         ITEMS.register(modBus);
         modBus.addListener(this::registerPayloads);
         modBus.addListener(this::creativeTab);
+        Abilities.register();
         NeoForge.EVENT_BUS.addListener(this::playerTick);
         NeoForge.EVENT_BUS.addListener(this::fall);
         NeoForge.EVENT_BUS.addListener((PlayerEvent.PlayerLoggedInEvent e) -> sync(e.getEntity()));
@@ -76,7 +77,15 @@ public class MeatParasite {
     }
 
     private void registerPayloads(RegisterPayloadHandlersEvent event) {
-        PayloadRegistrar registrar = event.registrar("1");
+        PayloadRegistrar registrar = event.registrar("2");
+        registrar.playToClient(Net.Morph.TYPE, Net.Morph.CODEC, (msg, ctx) -> ctx.enqueueWork(() -> {
+            if (msg.data().isEmpty()) Net.CLIENT_MORPHS.remove(msg.entityId());
+            else Net.CLIENT_MORPHS.put(msg.entityId(), msg.data());
+            var entity = ctx.player().level().getEntity(msg.entityId());
+            if (entity != null) entity.refreshDimensions();
+        }));
+        registrar.playToClient(Net.Fx.TYPE, Net.Fx.CODEC,
+                (msg, ctx) -> ctx.enqueueWork(() -> Net.FX_HANDLER.accept(msg)));
         registrar.playToServer(Net.Action.TYPE, Net.Action.CODEC, (msg, ctx) -> ctx.enqueueWork(() -> {
             if (ctx.player() instanceof ServerPlayer player) toggle(player, msg.ability());
         }));
@@ -97,22 +106,39 @@ public class MeatParasite {
         sync(player);
     }
 
+    static void keepOnlySuit(ServerPlayer player) {
+        setFlags(player, flags(player) & SUIT);
+    }
+
     private static void sync(Player player) {
         if (player instanceof ServerPlayer sp) {
             PacketDistributor.sendToPlayersTrackingEntityAndSelf(sp, new Net.Sync(sp.getId(), flags(sp)));
+            Abilities.applyStats(sp);
+            sp.refreshDimensions();
+            Abilities.syncMorph(sp);
         }
     }
 
     private void startTracking(PlayerEvent.StartTracking event) {
         if (event.getTarget() instanceof Player target && event.getEntity() instanceof ServerPlayer viewer) {
             PacketDistributor.sendToPlayer(viewer, new Net.Sync(target.getId(), flags(target)));
+            PacketDistributor.sendToPlayer(viewer, new Net.Morph(target.getId(), Abilities.morph(target)));
         }
     }
 
     private static void toggle(ServerPlayer player, int ability) {
         if (!wears(player) || player.isSpectator()) return;
         int flags = flags(player);
+        if (ability >= Abilities.POSSESS) {
+            if ((flags & SUIT) != 0) Abilities.use(player, ability);
+            return;
+        }
+        if (Abilities.isMorphed(player) && ability != SUIT) return;
         if (ability == SUIT) {
+            if ((flags & SUIT) != 0) {
+                Abilities.cancel(player);
+                Abilities.release(player);
+            }
             flags = (flags & SUIT) != 0 ? 0 : SUIT;
             squelch(player, 40);
         } else if ((ability == CLAWS || ability == TENTACLES) && (flags & SUIT) != 0) {
@@ -134,7 +160,11 @@ public class MeatParasite {
 
     private void playerTick(PlayerTickEvent.Post event) {
         if (!(event.getEntity() instanceof ServerPlayer player)) return;
-        if (flags(player) != 0 && !wears(player)) setFlags(player, 0);
+        if (flags(player) != 0 && !wears(player)) {
+            Abilities.cancel(player);
+            Abilities.release(player);
+            setFlags(player, 0);
+        }
         int flags = flags(player);
         boolean suit = (flags & SUIT) != 0;
 

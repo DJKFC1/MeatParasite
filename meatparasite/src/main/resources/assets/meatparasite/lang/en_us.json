@@ -3,5 +3,14 @@
   "key.categories.meatparasite": "Meat Parasite",
   "key.meatparasite.suit": "Flesh suit",
   "key.meatparasite.claws": "Claws",
-  "key.meatparasite.tentacles": "Tentacles"
+  "key.meatparasite.tentacles": "Tentacles",
+  "key.meatparasite.ability": "Ability (hold for wheel)",
+  "ability.meatparasite.possess": "Possess",
+  "ability.meatparasite.grab": "Grab",
+  "ability.meatparasite.harvest": "Harvest",
+  "ability.meatparasite.possess.hint": "Crawling tentacle; use again to leave the body",
+  "ability.meatparasite.grab.hint": "Grab a mob; again to throw, Shift to drop",
+  "ability.meatparasite.harvest.hint": "Spikes around you: damage and heal, 15 s cooldown",
+  "message.meatparasite.cooldown": "Harvest recharging: %s s",
+  "message.meatparasite.too_big": "That body is too big"
 }

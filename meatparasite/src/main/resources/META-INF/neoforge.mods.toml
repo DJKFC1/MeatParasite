@@ -4,7 +4,7 @@ license="MIT"
 
 [[mods]]
 modId="meatparasite"
-version="1.0.1"
+version="1.1.0"
 displayName="Meat Parasite"
 description="Паразит-симбионт: мясной костюм, когти и щупальца."
 
